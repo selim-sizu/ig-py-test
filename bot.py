@@ -54,8 +54,10 @@ seen = set()
 
 while True:
     try:
-        threads = cl.direct_threads(amount=10)
+        threads = cl.direct_threads(amount=20)
+        print(f"🔍 মোট থ্রেড: {len(threads)}")
         for thread in threads:
+            print(f"   থ্রেড {thread.id} | মেসেজ: {len(thread.messages)}")
             for msg in thread.messages[:5]:
                 if msg.id in seen:
                     continue
