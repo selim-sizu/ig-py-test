@@ -1,49 +1,74 @@
+import os
 import time
 import json
 from instagrapi import Client
-from utils.helpers import load_json
-from handlers.command_handler import handle_command
-from handlers.message_handler import handle_message
 
-# কনফিগ লোড
-config = load_json('config.json')
-replies_data = load_json('data/replies.json')
+# ---------- কনফিগ লোড ----------
+with open('config.json', 'r', encoding='utf-8') as f:
+    config = json.load(f)
 
+with open('data/replies.json', 'r', encoding='utf-8') as f:
+    replies_data = json.load(f)
+
+prefix = config.get("prefix", "!")
+admin_user = config.get("admin_username", "")
+
+# ---------- লগইন (Cookie দিয়ে) ----------
 cl = Client()
+sessionid = os.environ.get("IG_SESSIONID")
 
-# লগইন (প্রথমবার সেশন সেভ করবে, পরেরবার সেশন লোড করবে)
-try:
-    cl.load_settings(config['session_file'])
-    cl.login(config['admin_username'], "YOUR_PASSWORD_HERE") # পাসওয়ার্ড দিন
-except:
-    cl.login(config['admin_username'], "YOUR_PASSWORD_HERE")
-    cl.dump_settings(config['session_file'])
+if not sessionid:
+    raise Exception("IG_SESSIONID সেট করা নেই")
 
-print("Bot started...")
+cl.login_by_sessionid(sessionid)
+print("✅ Cookie লগইন সফল")
 
-# নোট: instagrapi-তে সরাসরি গ্রুপ মেসেজ লিসেন করার সরল মেথড নেই। 
-# নিচের লজিকটি আপনার প্রয়োজন অনুযায়ী অ্যাডজাস্ট করতে হবে (যেমন ডাইরেক্ট থ্রেড চেক করা)।
-# এটি একটি সিমুলেশন লুপ যা মেসেজ প্রসেস করতে সাহায্য করবে।
-
-def process_incoming_message(text, sender_username):
-    # ১. কমান্ড চেক
-    cmd_reply = handle_command(text, sender_username, config)
-    if cmd_reply:
-        return cmd_reply
-    
-    # ২. নরমাল রিপ্লাই চেক
-    normal_reply = handle_message(text, replies_data)
-    if normal_reply:
-        return normal_reply
-    
+# ---------- হেল্পার ----------
+def get_reply(text):
+    t = text.lower().strip()
+    for k, v in replies_data.items():
+        if k in t:
+            return v
     return None
 
-# ডেমো টেস্ট (এখানে আসল মেসেজ রিসিভ লজিক বসাতে হবে)
-# while True:
-#     # নতুন মেসেজ চেক করার লজিক
-#     # msg = get_latest_message()
-#     # if msg:
-#     #     reply = process_incoming_message(msg.text, msg.user)
-#     #     if reply:
-#     #         cl.direct_send(reply, thread_ids=[msg.thread_id])
-#     time.sleep(5)
+def handle_command(text, sender):
+    if not text.startswith(prefix):
+        return None
+    cmd = text[len(prefix):].strip().lower()
+    if cmd == "ping":
+        return "Pong! 🏓"
+    elif cmd == "help":
+        return f"Commands:\n{prefix}ping\n{prefix}help\n{prefix}prefix\n{prefix}admin"
+    elif cmd == "prefix":
+        return f"Prefix: {prefix}"
+    elif cmd == "admin":
+        return f"Admin: @{admin_user}"
+    return None
+
+def process(text, sender):
+    return handle_command(text, sender) or get_reply(text)
+
+# ---------- মূল লুপ (পোলিং) ----------
+print("🤖 বট চালু...")
+seen = set()
+
+while True:
+    try:
+        threads = cl.direct_threads(amount=10)
+        for thread in threads:
+            for msg in thread.messages[:5]:
+                if msg.id in seen:
+                    continue
+                seen.add(msg.id)
+                if msg.user_id == cl.user_id:
+                    continue
+                text = msg.text or ""
+                sender = msg.user_id
+                reply = process(text, sender)
+                if reply:
+                    cl.direct_send(reply, thread_ids=[thread.id])
+                    print(f"↩️ {text} → {reply}")
+        time.sleep(10)
+    except Exception as e:
+        print("⚠️ এরর:", e)
+        time.sleep(20)
